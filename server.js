@@ -23,8 +23,9 @@ const guard = (header, envName) => (req, res, next) => {
 const appAuth = guard('x-app-key', 'APP_KEY');       // Flutter
 const syncAuth = guard('x-sync-secret', 'SYNC_SECRET'); // Odoo
 
-// Customer accounts (register / verify / login) and per-user favourites.
-const { authRouter, favoritesRouter, userAuth } = require('./user-routes')({ pool, wrap });
+// Per-account favourites. Accounts live in Odoo: login / sign up happen there and the
+// token it signs (JWT_SECRET) is only verified here.
+const { favoritesRouter, userAuth } = require('./user-routes')({ pool, wrap });
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -33,10 +34,12 @@ const normPhone = (v) => String(v || '').trim().replace(/[\s-]/g, '');
 const PHONE_RE = /^\+?\d{7,15}$/;
 const UNIT_STATES = ['available', 'booked', 'sold'];
 const REQUEST_STATUSES = ['pending', 'converted', 'cancelled'];
-// Explicit list on purpose: customer_account_name / customer_account_email are for
-// our own records in Neon only and must never be returned by the API or synced to Odoo.
+// Explicit list on purpose: what the app gets back never includes the account columns.
 const REQUEST_COLUMNS =
   'id, unit_odoo_id, customer_name, customer_email, customer_phone, status, created_at, updated_at';
+// Only Odoo (via the sync secret) also gets the account the request was sent from, so it can
+// link the request to that customer's Odoo account. The app never receives this column.
+const SYNC_REQUEST_COLUMNS = `${REQUEST_COLUMNS}, customer_account_email`;
 
 // Every unit comes with its images (cover first), as [{ url, public_id }].
 const UNIT_SELECT = `
@@ -52,7 +55,6 @@ app.get('/health', (_req, res) => res.json({ ok: true })); // also wakes Render
 // ------------------------------------------------------------------ //
 // Flutter endpoints (x-app-key)
 // ------------------------------------------------------------------ //
-app.use('/auth', appAuth, authRouter);              // register, verify-email, resend-code, login
 app.use('/favorites', appAuth, favoritesRouter);    // also needs Authorization: Bearer <jwt>
 
 app.get('/units', appAuth, wrap(async (_req, res) => {
@@ -74,12 +76,7 @@ app.post('/units/:id/requests', appAuth, userAuth, wrap(async (req, res) => {
   if (!name || !EMAIL_RE.test(email)) return res.status(400).json({ error: 'valid name and email required' });
   if (!PHONE_RE.test(phone)) return res.status(400).json({ error: 'valid phone number required' });
 
-  // Which account is sending this request: read from the database, never from the request body.
-  const acct = await pool.query('SELECT name, email FROM users WHERE id = $1', [req.user.id]);
-  if (!acct.rows.length) {
-    return res.status(401).json({ error: 'Session expired. Please log in again.', code: 'invalid_token' });
-  }
-  const account = acct.rows[0];
+  const account = { name: req.user.name, email: req.user.email }; // from the token Odoo signed
 
   const unit = await pool.query('SELECT state FROM units WHERE odoo_id = $1 AND active', [req.params.id]);
   if (!unit.rows.length) return res.status(404).json({ error: 'unit not found' });
@@ -92,7 +89,7 @@ app.post('/units/:id/requests', appAuth, userAuth, wrap(async (req, res) => {
     [req.params.id, account.email]);
   if (dup.rows.length) return res.json(dup.rows[0]);
 
-    const { rows } = await pool.query(
+  const { rows } = await pool.query(
     `INSERT INTO booking_requests
        (unit_odoo_id, customer_name, customer_email, customer_phone, customer_account_name, customer_account_email)
      VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${REQUEST_COLUMNS}`,
@@ -172,7 +169,8 @@ app.post('/sync/units', syncAuth, wrap(async (req, res) => {
   }
 }));
 
-// Odoo pulls requests (optionally only those changed after ?since=ISO-8601)
+// Odoo pulls requests (optionally only those changed after ?since=ISO-8601).
+// Each row also carries customer_account_email so Odoo can link it to the customer's account.
 app.get('/sync/requests', syncAuth, wrap(async (req, res) => {
   const params = [];
   let where = '';
@@ -181,7 +179,7 @@ app.get('/sync/requests', syncAuth, wrap(async (req, res) => {
     where = 'WHERE updated_at > $1';
   }
   const { rows } = await pool.query(
-    `SELECT ${REQUEST_COLUMNS} FROM booking_requests ${where} ORDER BY updated_at`, params);
+    `SELECT ${SYNC_REQUEST_COLUMNS} FROM booking_requests ${where} ORDER BY updated_at`, params);
   res.json(rows);
 }));
 
