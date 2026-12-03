@@ -25,7 +25,7 @@ const syncAuth = guard('x-sync-secret', 'SYNC_SECRET'); // Odoo
 
 // Per-account favourites. Accounts live in Odoo: login / sign up happen there and the
 // token it signs (JWT_SECRET) is only verified here.
-const { favoritesRouter, userAuth } = require('./user-routes')({ pool, wrap });
+const { userAuth } = require('./user-routes')({ pool, wrap });
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -55,7 +55,6 @@ app.get('/health', (_req, res) => res.json({ ok: true })); // also wakes Render
 // ------------------------------------------------------------------ //
 // Flutter endpoints (x-app-key)
 // ------------------------------------------------------------------ //
-app.use('/favorites', appAuth, favoritesRouter);    // also needs Authorization: Bearer <jwt>
 
 app.get('/units', appAuth, wrap(async (_req, res) => {
   const { rows } = await pool.query(
