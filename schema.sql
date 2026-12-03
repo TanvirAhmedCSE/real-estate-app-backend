@@ -43,12 +43,3 @@ CREATE TABLE IF NOT EXISTS unit_images (
 );
 
 CREATE INDEX IF NOT EXISTS idx_unit_images_unit ON unit_images (unit_odoo_id, position);
-
--- Accounts live in Odoo now. A favourite belongs to the Odoo login (email) from the JWT.
-CREATE TABLE IF NOT EXISTS favorites (
-    customer_account_email  TEXT NOT NULL,
-    customer_account_name   TEXT,
-    unit_odoo_id            INTEGER NOT NULL REFERENCES units(odoo_id) ON DELETE CASCADE,
-    created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (customer_account_email, unit_odoo_id)
-);
