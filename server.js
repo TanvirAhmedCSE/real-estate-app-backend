@@ -145,7 +145,7 @@ app.post('/sync/units', syncAuth, wrap(async (req, res) => {
       if (Array.isArray(u.images)) {
         const images = u.images;
         if (!images.every((i) => i && typeof i.public_id === 'string' && i.public_id
-                                 && typeof i.url === 'string' && /^https:\/\//.test(i.url))) {
+                                 && typeof i.url === 'string' && /^\/web\/image\/\d+$/.test(i.url))) {
           throw Object.assign(new Error('invalid image payload'), { status: 400 });
         }
         await client.query('DELETE FROM unit_images WHERE unit_odoo_id = $1', [u.odoo_id]);
